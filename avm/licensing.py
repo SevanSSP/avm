@@ -1,7 +1,10 @@
 """
 Free licences of DNV programs, from the FlexNet licence server through ``lmutil lmstat``.
 
-A program can be checked before it starts, so a missing licence is found up front instead of from a failed run.
+Asking the server is slow: one ``lmstat`` call took about 16.5 s on a Sevan DWT workstation (2026-12-01), for one
+feature or for all of them. So **run the program first, and ask only after a run fails**, to tell "no licence free"
+from other failures. Every answer comes from one ``lmstat -a`` call, kept for ``max_age`` seconds (default 60), so
+several failures close together ask the server once.
 
 Where ``lmutil`` is found, first match wins:
 
@@ -15,7 +18,7 @@ If ``lmutil`` isn't found, or the server can't be asked, the answer is "unknown"
 callers then go ahead as if there were no check.
 
 ``lmutil`` asks the server it is configured for (``LM_LICENSE_FILE`` or the vendor's own setting), unless ``server``
-is given as ``port@host``.
+is given as ``port@host``. Calls time out after 60 s, or after ``AVM_LMSTAT_TIMEOUT`` seconds if that is set.
 """
 
 import logging
@@ -23,6 +26,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from typing import NamedTuple
 from xml.parsers.expat import ExpatError
 
@@ -32,6 +36,15 @@ logger = logging.getLogger(__name__)
 
 LMUTIL_ENV = "AVM_LMUTIL"
 """Environment variable with the full path to lmutil.exe."""
+
+TIMEOUT_ENV = "AVM_LMSTAT_TIMEOUT"
+"""Environment variable with the lmstat timeout in seconds."""
+
+DEFAULT_TIMEOUT = 60.0
+"""Seconds to wait for lmstat; one call took about 16.5 s on a Sevan DWT workstation."""
+
+DEFAULT_MAX_AGE = 60.0
+"""Seconds a server answer is reused."""
 
 LICENCE_MANAGER = "license manager"
 """DNV's licence manager in Application Version Manager ("License Manager", category Common, no executable; its
@@ -91,17 +104,30 @@ def lmutil_path(lmutil: str | None = None, appverxml: str | None = None) -> str 
     return None
 
 
-def _lmstat(args: list[str], lmutil: str | None, server: str | None, timeout: float) -> str | None:
-    path = lmutil_path(lmutil)
-    if path is None:
-        logger.debug("lmutil not found; licences can't be checked here.")
-        return None
-    cmd = [path, "lmstat", *args, *(["-c", server] if server else [])]
+_cache: dict[tuple[str, str | None], tuple[float, dict]] = {}
+
+
+def _timeout(timeout: float | None) -> float:
+    if timeout is not None:
+        return timeout
+    value = os.getenv(TIMEOUT_ENV)
+    if value:
+        try:
+            return float(value)
+        except ValueError:
+            logger.warning(f"{TIMEOUT_ENV}={value!r} isn't a number of seconds; using {DEFAULT_TIMEOUT}.")
+    return DEFAULT_TIMEOUT
+
+
+def _lmstat(path: str, server: str | None, timeout: float) -> str | None:
+    cmd = [path, "lmstat", "-a", *(["-c", server] if server else [])]
+    start = time.monotonic()
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)  # noqa: S603 -- lmutil found above, no shell
     except (OSError, subprocess.TimeoutExpired) as error:
         logger.warning(f"Couldn't ask the licence server ({' '.join(cmd)}): {error}")
         return None
+    logger.debug(f"lmutil lmstat took {time.monotonic() - start:.1f} s")
     if result.returncode != 0:
         logger.warning(f"lmutil lmstat exited with {result.returncode}: {(result.stderr or result.stdout).strip()}")
         return None
@@ -119,32 +145,75 @@ def _parse(output: str) -> dict[str, LicenceCount]:
     return counts
 
 
-def licences(
-    feature: str, lmutil: str | None = None, server: str | None = None, timeout: float = 10
-) -> LicenceCount | None:
+def all_licences(
+    lmutil: str | None = None,
+    server: str | None = None,
+    timeout: float | None = None,
+    max_age: float = DEFAULT_MAX_AGE,
+) -> dict[str, LicenceCount] | None:
     """
-    Issued and used licences of one feature on the licence server
+    Every feature on the licence server with its counts (no user names)
 
     Parameters
     ----------
-    feature : str
-        Licence feature name as the server knows it (case doesn't matter); ``avm-licences --all`` lists them
     lmutil : str, optional
         Path to lmutil; by default found as described in the module docstring
     server : str, optional
         Licence server as ``port@host``; by default lmutil's own setting
     timeout : float, optional
-        Seconds to wait for the server
+        Seconds to wait for the server; by default ``AVM_LMSTAT_TIMEOUT`` or 60
+    max_age : float, optional
+        Reuse an answer from the same lmutil and server if it is at most this many seconds old; 0 always asks
+
+    Returns
+    -------
+    dict or None
+        ``{feature: LicenceCount}``; None if it can't be told (lmutil not found, or the server can't be asked)
+    """
+    path = lmutil_path(lmutil)
+    if path is None:
+        logger.debug("lmutil not found; licences can't be checked here.")
+        return None
+    key = (path, server)
+    cached = _cache.get(key)
+    if cached and max_age > 0 and time.monotonic() - cached[0] <= max_age:
+        return cached[1]
+    output = _lmstat(path, server, _timeout(timeout))
+    if output is None:
+        return None  # failures aren't kept: the next call asks again
+    counts = _parse(output)
+    _cache[key] = (time.monotonic(), counts)
+    return counts
+
+
+def licences(
+    feature: str,
+    lmutil: str | None = None,
+    server: str | None = None,
+    timeout: float | None = None,
+    max_age: float = DEFAULT_MAX_AGE,
+) -> LicenceCount | None:
+    """
+    Issued and used licences of one feature on the licence server. Slow (see the module docstring): call it after a
+    run fails, not before every run.
+
+    Parameters
+    ----------
+    feature : str
+        Licence feature name as the server knows it, case doesn't matter, e.g. GENIE, PREFEM, WADAM; ``avm-licences``
+        lists them
+    lmutil, server, timeout, max_age
+        As for ``all_licences``
 
     Returns
     -------
     LicenceCount or None
-        None if it can't be told: lmutil not found, the server not reachable, or the feature not on the server
+        None if it can't be told: lmutil not found, the server can't be asked, or the feature isn't on the server
     """
-    output = _lmstat(["-f", feature], lmutil, server, timeout)
-    if output is None:
+    counts = all_licences(lmutil=lmutil, server=server, timeout=timeout, max_age=max_age)
+    if counts is None:
         return None
-    for name, count in _parse(output).items():
+    for name, count in counts.items():
         if name.lower() == feature.lower():
             return count
     logger.warning(f"The licence server doesn't report the feature '{feature}'.")
@@ -152,16 +221,12 @@ def licences(
 
 
 def licence_available(
-    feature: str, lmutil: str | None = None, server: str | None = None, timeout: float = 10
+    feature: str,
+    lmutil: str | None = None,
+    server: str | None = None,
+    timeout: float | None = None,
+    max_age: float = DEFAULT_MAX_AGE,
 ) -> bool | None:
-    """True if a licence of ``feature`` is free now, False if none is, None if it can't be told (see ``licences``)."""
-    count = licences(feature, lmutil=lmutil, server=server, timeout=timeout)
+    """True if a licence of ``feature`` is free, False if none is, None if it can't be told (see ``licences``)."""
+    count = licences(feature, lmutil=lmutil, server=server, timeout=timeout, max_age=max_age)
     return None if count is None else count.free > 0
-
-
-def all_licences(
-    lmutil: str | None = None, server: str | None = None, timeout: float = 30
-) -> dict[str, LicenceCount] | None:
-    """Every feature on the licence server with its counts (no user names); None if it can't be told."""
-    output = _lmstat(["-a"], lmutil, server, timeout)
-    return None if output is None else _parse(output)

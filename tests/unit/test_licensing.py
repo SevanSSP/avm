@@ -24,6 +24,12 @@ Users of Prefem:  (Error: 2 licenses, unsupported by licensed server)
 """
 
 
+@pytest.fixture(autouse=True)
+def no_cached_answers(monkeypatch):
+    monkeypatch.setattr(lic, "_cache", {})
+    monkeypatch.delenv(lic.TIMEOUT_ENV, raising=False)
+
+
 @pytest.fixture
 def lmutil(tmp_path, monkeypatch):
     """An lmutil.exe that exists, no AVM_LMUTIL, no Application Version Manager data and nothing on PATH."""
@@ -37,12 +43,13 @@ def lmutil(tmp_path, monkeypatch):
 
 @pytest.fixture
 def server(monkeypatch):
-    """Replaces subprocess.run with a licence server; records the commands."""
+    """Replaces subprocess.run with a licence server; records the commands and the timeouts."""
     calls = []
-    reply = {"stdout": LMSTAT, "returncode": 0}
+    reply = {"stdout": LMSTAT, "returncode": 0, "timeouts": []}
 
     def run(cmd, **kwargs):
         calls.append(cmd)
+        reply["timeouts"].append(kwargs.get("timeout"))
         assert "shell" not in kwargs
         if isinstance(reply.get("raise"), BaseException):
             raise reply["raise"]
@@ -126,7 +133,7 @@ def test_no_application_version_manager_data_means_not_registered(monkeypatch):
 def test_counts_for_one_feature(lmutil, server):
     calls, _ = server
     assert licences("genie", lmutil=lmutil) == LicenceCount(issued=3, in_use=1)
-    assert calls == [[lmutil, "lmstat", "-f", "genie"]]
+    assert calls == [[lmutil, "lmstat", "-a"]]  # -f is no faster than -a, so avm always asks for all
 
 
 def test_free_and_available(lmutil, server):
@@ -144,6 +151,7 @@ def test_a_server_can_be_given(lmutil, server):
 def test_counts_from_several_servers_add_up(lmutil, server):
     _, reply = server
     reply["stdout"] = LMSTAT + "\nUsers of GeniE:  (Total of 2 licenses issued;  Total of 2 licenses in use)\n"
+    lic._cache.clear()
     assert licences("GeniE", lmutil=lmutil) == LicenceCount(issued=5, in_use=3)
 
 
@@ -201,9 +209,12 @@ def test_cli_lists_every_feature(lmutil, server, monkeypatch, capsys):
 
 
 def test_cli_shows_unknown_features(lmutil, server, monkeypatch, capsys):
-    code, out = run_cli(monkeypatch, capsys, "GeniE", "Sestra", "--lmutil", lmutil, "--server", "27000@licsrv")
+    code, out = run_cli(
+        monkeypatch, capsys, "GeniE", "Sestra", "--lmutil", lmutil, "--server", "27000@licsrv", "--timeout", "90"
+    )
     assert code == 0
     assert "unknown" in out.splitlines()[-1]
+    assert server[1]["timeouts"] == [90]  # both features from one call
 
 
 def test_cli_without_lmutil(lmutil, monkeypatch, capsys, tmp_path):
@@ -217,3 +228,65 @@ def test_cli_when_the_server_cannot_be_asked(lmutil, server, monkeypatch, capsys
     code, out = run_cli(monkeypatch, capsys, "--lmutil", lmutil)
     assert code == 1
     assert "Couldn't ask the licence server" in out
+
+
+# -- one cached answer, timeouts
+
+
+def test_answers_are_reused_within_max_age(lmutil, server):
+    calls, _ = server
+    assert licence_available("GeniE", lmutil=lmutil) is True
+    assert licence_available("Wadam", lmutil=lmutil) is False
+    assert all_licences(lmutil=lmutil)["GeniE"] == LicenceCount(3, 1)
+    assert len(calls) == 1
+
+
+def test_max_age_zero_always_asks(lmutil, server):
+    calls, _ = server
+    licences("GeniE", lmutil=lmutil, max_age=0)
+    licences("GeniE", lmutil=lmutil, max_age=0)
+    assert len(calls) == 2
+
+
+def test_an_old_answer_is_asked_again(lmutil, server, monkeypatch):
+    calls, _ = server
+    now = [1000.0]
+    monkeypatch.setattr(lic.time, "monotonic", lambda: now[0])
+    licences("GeniE", lmutil=lmutil)
+    now[0] += 61
+    licences("GeniE", lmutil=lmutil)
+    assert len(calls) == 2
+
+
+def test_each_server_has_its_own_answer(lmutil, server):
+    calls, _ = server
+    licences("GeniE", lmutil=lmutil, server="1@a")
+    licences("GeniE", lmutil=lmutil, server="2@b")
+    licences("GeniE", lmutil=lmutil, server="1@a")
+    assert len(calls) == 2
+
+
+def test_a_failed_call_is_not_kept(lmutil, server):
+    calls, reply = server
+    reply.update({"returncode": 1, "stdout": ""})
+    assert licences("GeniE", lmutil=lmutil) is None
+    reply.update({"returncode": 0, "stdout": LMSTAT})
+    assert licences("GeniE", lmutil=lmutil) == LicenceCount(3, 1)
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    ("env", "argument", "expected"),
+    [
+        (None, None, 60.0),  # one lmstat call took about 16.5 s on a workstation
+        ("120", None, 120.0),
+        ("120", 30, 30),  # the argument wins
+        ("soon", None, 60.0),  # not a number: the default
+    ],
+)
+def test_timeouts(lmutil, server, monkeypatch, env, argument, expected):
+    _, reply = server
+    if env is not None:
+        monkeypatch.setenv(lic.TIMEOUT_ENV, env)
+    licences("GeniE", lmutil=lmutil, timeout=argument)
+    assert reply["timeouts"] == [expected]

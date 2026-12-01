@@ -90,15 +90,24 @@ avm-list --all-versions --logging-level debug
 ```
 
 ### Licences
-Check for a free licence before starting a program, so a missing licence is found up front instead of from a failed
-run. It asks the licence server with FlexNet's `lmutil lmstat`.
+Tell a missing licence from other failures: ask the licence server, with FlexNet's `lmutil lmstat`, how many
+licences of a feature are free.
+
+**Asking is slow**: one call took about 16.5 s on a Sevan DWT workstation, for one feature or for all. So run the
+program first, and **ask only after a run fails**, never before every run.
 
 ```python
 from avm import licence_available, licences
 
-licence_available("GeniE")  # True, False, or None if it can't be told
-licences("GeniE")  # LicenceCount(issued=3, in_use=1); .free == 2
+licence_available("GENIE")  # True, False, or None if it can't be told
+licences("WADAM")  # LicenceCount(issued=2, in_use=0); .free == 2
 ```
+
+- Every answer comes from one `lmstat -a` call, reused for 60 s (`max_age=`), so several failures close together ask
+  the server once.
+- Calls wait up to 60 s for the server: `timeout=`, or the environment variable `AVM_LMSTAT_TIMEOUT`.
+- `None` means "can't tell" (no `lmutil`, server not answering, feature unknown), never "no licence".
+- lmutil asks its configured server (`LM_LICENSE_FILE`) unless `server="port@host"` is given.
 
 `lmutil` is found in this order:
 
@@ -109,18 +118,14 @@ licences("GeniE")  # LicenceCount(issued=3, in_use=1); .free == 2
    `C:\Program Files\DNVGL\Flexlm\Bin\lmutil.exe`;
 4. `lmutil` on `PATH`.
 
-Without `lmutil`, or when the server can't be reached, the answer is `None` ("can't tell"), never "no licence".
-lmutil asks its configured server (`LM_LICENSE_FILE`) unless `server="port@host"` is given.
-
-The licence feature names are the server's, which may differ from the program names. List them, with counts and
-without user names:
+Feature names are the server's: `GENIE`, `PREFEM`, `WADAM`, and add-ons such as `WADAM__DRFT`. List them, with counts
+and without user names:
 
 ```bash
 avm-licences                 # every feature on the server
-avm-licences GeniE Wadam     # just these
-avm-licences --lmutil "C:\path\to\lmutil.exe" --server 27000@licsrv
+avm-licences GENIE WADAM     # just these
+avm-licences --timeout 120 --server 27000@licsrv
 ```
-
 ## Development
 
 ```bash

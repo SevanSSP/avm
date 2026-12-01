@@ -6,7 +6,7 @@ import argparse
 import logging
 
 from .avm import registered_applications
-from .licensing import LMUTIL_ENV, all_licences, licences, lmutil_path
+from .licensing import LMUTIL_ENV, TIMEOUT_ENV, all_licences, licences, lmutil_path
 
 # setup logging levels
 LOGGING_LEVELS = {
@@ -84,6 +84,9 @@ def list_licences():
     parser.add_argument("--lmutil", help=f"Path to lmutil.exe (default: ${LMUTIL_ENV}, the licence manager, PATH).")
     parser.add_argument("--server", help="Licence server as port@host (default: lmutil's own setting).")
     parser.add_argument(
+        "--timeout", type=float, help=f"Seconds to wait for the licence server (default: ${TIMEOUT_ENV} or 60)."
+    )
+    parser.add_argument(
         "-l", "--logging-level", default="warning", choices=list(LOGGING_LEVELS.keys()), help="Set logging level."
     )
     args = parser.parse_args()
@@ -96,11 +99,14 @@ def list_licences():
     print(f"lmutil: {path}")
 
     if args.features:
-        counts = {feature: licences(feature, lmutil=path, server=args.server) for feature in args.features}
+        counts = {
+            feature: licences(feature, lmutil=path, server=args.server, timeout=args.timeout)
+            for feature in args.features
+        }
     else:
-        counts = all_licences(lmutil=path, server=args.server)
+        counts = all_licences(lmutil=path, server=args.server, timeout=args.timeout)
         if counts is None:
-            print("Couldn't ask the licence server; run with -l debug for details.")
+            print("Couldn't ask the licence server; run with -l debug for details, or try a longer --timeout.")
             raise SystemExit(1)
 
     print(f"{'Feature':30} {'Issued':>7} {'In use':>7} {'Free':>7}")
