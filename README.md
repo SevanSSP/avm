@@ -103,9 +103,10 @@ licences("GeniE")  # LicenceCount(issued=3, in_use=1); .free == 2
 `lmutil` is found in this order:
 
 1. the `lmutil` argument;
-2. the environment variable `AVM_LMUTIL`, the full path to `lmutil.exe`. Set it once per workstation, e.g.
-   `setx AVM_LMUTIL "C:\Program Files\...\lmutil.exe"`;
-3. DNV's licence manager registered in Application Version Manager (`Bin\lmutil.exe` in its folder);
+2. the environment variable `AVM_LMUTIL`, the full path to `lmutil.exe`. Only needed where lmutil isn't in the
+   License Manager's folder, e.g. `setx AVM_LMUTIL "D:\Tools\lmutil.exe"`;
+3. DNV's "License Manager" in Application Version Manager: `Bin\lmutil.exe` in its installation folder, e.g.
+   `C:\Program Files\DNVGL\Flexlm\Bin\lmutil.exe`;
 4. `lmutil` on `PATH`.
 
 Without `lmutil`, or when the server can't be reached, the answer is `None` ("can't tell"), never "no licence".

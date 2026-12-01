@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 
@@ -66,20 +67,37 @@ def test_then_the_environment_variable(lmutil, monkeypatch):
     assert lmutil_path() == lmutil
 
 
-def test_then_the_licence_manager_in_application_version_manager(tmp_path, monkeypatch):
-    monkeypatch.delenv(lic.LMUTIL_ENV, raising=False)
-    monkeypatch.setattr(lic.shutil, "which", lambda name: None)
-    install = tmp_path / "License Manager"
-    (install / "Bin").mkdir(parents=True)
-    (install / "Bin" / "lmutil.exe").write_text("")
+def licence_manager_xml(tmp_path, folder, is_default="true"):
+    """Application Version Manager's standard entry: "License Manager", category Common, no executable, and an
+    installation folder with a trailing backslash (C:\\Program Files\\DNVGL\\Flexlm\\ on a workstation)."""
     xml = tmp_path / "apps.xml"
     xml.write_text(
         f'<Applications><Application Name="License Manager">'
-        f'<Version VersionNumber="11.16.2" InstallDir="{install}" ExeFilePath="" IsDefault="true"/>'
+        f'<Version VersionNumber="11.15.1" InstallDir="{folder}{os.sep}" ExeFilePath="" Platform="64" '
+        f'Category="Common" IsDefault="{is_default}"/>'
         f"</Application></Applications>",
         encoding="utf-8",
     )
-    assert lmutil_path(appverxml=str(xml)) == str(install / "Bin" / "lmutil.exe")
+    return str(xml)
+
+
+@pytest.mark.parametrize("is_default", ["true", "false"])
+def test_then_the_licence_manager_in_application_version_manager(tmp_path, monkeypatch, is_default):
+    monkeypatch.delenv(lic.LMUTIL_ENV, raising=False)
+    monkeypatch.setattr(lic.shutil, "which", lambda name: None)
+    folder = tmp_path / "Flexlm"
+    exe = folder / "Bin" / "lmutil.exe"
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    exe.write_text("")
+    xml = licence_manager_xml(tmp_path, folder, is_default)
+    assert os.path.normpath(lmutil_path(appverxml=xml)) == str(exe)
+
+
+def test_a_licence_manager_without_lmutil_is_skipped(tmp_path, monkeypatch):
+    monkeypatch.delenv(lic.LMUTIL_ENV, raising=False)
+    monkeypatch.setattr(lic.shutil, "which", lambda name: None)
+    (tmp_path / "Flexlm").mkdir()
+    assert lmutil_path(appverxml=licence_manager_xml(tmp_path, tmp_path / "Flexlm")) is None
 
 
 def test_then_path(tmp_path, monkeypatch):

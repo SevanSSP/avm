@@ -6,8 +6,9 @@ A program can be checked before it starts, so a missing licence is found up fron
 Where ``lmutil`` is found, first match wins:
 
 1. the ``lmutil`` argument;
-2. the environment variable ``AVM_LMUTIL``: the full path to ``lmutil.exe``, set once per workstation;
-3. DNV's licence manager registered in Application Version Manager: ``Bin\\lmutil.exe`` in its installation folder;
+2. the environment variable ``AVM_LMUTIL``: the full path to ``lmutil.exe``, where it isn't in the usual place;
+3. DNV's licence manager ("License Manager") registered in Application Version Manager: ``Bin\\lmutil.exe`` in its
+   installation folder (e.g. ``C:\\Program Files\\DNVGL\\Flexlm\\Bin\\lmutil.exe``);
 4. ``lmutil`` on ``PATH``.
 
 If ``lmutil`` isn't found, or the server can't be asked, the answer is "unknown" (None), never "no licence":
@@ -32,8 +33,12 @@ logger = logging.getLogger(__name__)
 LMUTIL_ENV = "AVM_LMUTIL"
 """Environment variable with the full path to lmutil.exe."""
 
-LICENCE_MANAGER_NAMES = ("license manager", "licensemanager", "dnv license manager")
-"""Names DNV's licence manager may be registered under in Application Version Manager."""
+LICENCE_MANAGER = "license manager"
+"""DNV's licence manager in Application Version Manager ("License Manager", category Common, no executable; its
+installation folder is e.g. C:\\Program Files\\DNVGL\\Flexlm\\)."""
+
+LMUTIL_IN_FOLDER = os.path.join("Bin", "lmutil.exe")
+"""Where lmutil sits in the licence manager's installation folder."""
 
 _USERS_OF = re.compile(
     r"^Users of (?P<feature>[^:]+):\s*\(Total of (?P<issued>\d+) licenses? issued;\s*"
@@ -59,10 +64,13 @@ def _registered_lmutil(appverxml: str | None) -> str | None:
         apps = registered_applications(appverxml=appverxml)
     except (FileNotFoundError, TypeError, ExpatError):  # no (readable) Application Version Manager data here
         return None
-    for name in LICENCE_MANAGER_NAMES:
-        default = next((v for v in apps.get(name, {}).values() if v.get("default")), None)
-        if default and default.get("installdir"):
-            return os.path.join(default["installdir"], "Bin", "lmutil.exe")
+    versions = list(apps.get(LICENCE_MANAGER, {}).values())
+    versions.sort(key=lambda v: not v.get("default"))  # the default version first, then the others
+    for version in versions:
+        folder = version.get("installdir")
+        if not folder:
+            continue
+        return os.path.join(folder, LMUTIL_IN_FOLDER)
     return None
 
 
