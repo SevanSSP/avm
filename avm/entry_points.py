@@ -6,6 +6,7 @@ import argparse
 import logging
 
 from .avm import registered_applications
+from .licensing import LMUTIL_ENV, all_licences, licences, lmutil_path
 
 # setup logging levels
 LOGGING_LEVELS = {
@@ -69,3 +70,42 @@ def list_applications():
                 continue
 
     print(115 * "=")
+
+
+def list_licences():
+    """
+    Show free licences on the licence server, for the given features or for all of them
+    """
+    parser = argparse.ArgumentParser(
+        prog="avm-licences",
+        description="Show free licences of DNV programs on the licence server (lmutil lmstat). No user names.",
+    )
+    parser.add_argument("features", nargs="*", help="Licence feature names; none lists every feature on the server.")
+    parser.add_argument("--lmutil", help=f"Path to lmutil.exe (default: ${LMUTIL_ENV}, the licence manager, PATH).")
+    parser.add_argument("--server", help="Licence server as port@host (default: lmutil's own setting).")
+    parser.add_argument(
+        "-l", "--logging-level", default="warning", choices=list(LOGGING_LEVELS.keys()), help="Set logging level."
+    )
+    args = parser.parse_args()
+    logging.basicConfig(level=LOGGING_LEVELS.get(args.logging_level), format="%(levelname)s:%(name)s: %(message)s")
+
+    path = lmutil_path(args.lmutil)
+    if path is None:
+        print(f"lmutil not found. Set {LMUTIL_ENV} to the full path of lmutil.exe, or pass --lmutil.")
+        raise SystemExit(2)
+    print(f"lmutil: {path}")
+
+    if args.features:
+        counts = {feature: licences(feature, lmutil=path, server=args.server) for feature in args.features}
+    else:
+        counts = all_licences(lmutil=path, server=args.server)
+        if counts is None:
+            print("Couldn't ask the licence server; run with -l debug for details.")
+            raise SystemExit(1)
+
+    print(f"{'Feature':30} {'Issued':>7} {'In use':>7} {'Free':>7}")
+    for feature, count in sorted(counts.items(), key=lambda item: item[0].lower()):
+        if count is None:
+            print(f"{feature:30} {'unknown':>23}")
+        else:
+            print(f"{feature:30} {count.issued:7} {count.in_use:7} {count.free:7}")

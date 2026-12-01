@@ -10,6 +10,7 @@ Python package for reading DNV's Application Version Manager.
 * See which application version is marked as default
 * Get the path to an application's executable or installation folder
 * Find the latest installed version, optionally below a given version
+* Check for free licences on the licence server
 
 It parses the Application Version Manager's `ApplicationVersions.xml`, by default the one under `%APPDATA%\DNV` (or
 `%APPDATA%\DNVGL`). Python 3.11 or newer; no dependencies.
@@ -86,6 +87,37 @@ Toggle logger level so that debug-level info is piped to console.
 
 ```bash
 avm-list --all-versions --logging-level debug
+```
+
+### Licences
+Check for a free licence before starting a program, so a missing licence is found up front instead of from a failed
+run. It asks the licence server with FlexNet's `lmutil lmstat`.
+
+```python
+from avm import licence_available, licences
+
+licence_available("GeniE")  # True, False, or None if it can't be told
+licences("GeniE")  # LicenceCount(issued=3, in_use=1); .free == 2
+```
+
+`lmutil` is found in this order:
+
+1. the `lmutil` argument;
+2. the environment variable `AVM_LMUTIL`, the full path to `lmutil.exe`. Set it once per workstation, e.g.
+   `setx AVM_LMUTIL "C:\Program Files\...\lmutil.exe"`;
+3. DNV's licence manager registered in Application Version Manager (`Bin\lmutil.exe` in its folder);
+4. `lmutil` on `PATH`.
+
+Without `lmutil`, or when the server can't be reached, the answer is `None` ("can't tell"), never "no licence".
+lmutil asks its configured server (`LM_LICENSE_FILE`) unless `server="port@host"` is given.
+
+The licence feature names are the server's, which may differ from the program names. List them, with counts and
+without user names:
+
+```bash
+avm-licences                 # every feature on the server
+avm-licences GeniE Wadam     # just these
+avm-licences --lmutil "C:\path\to\lmutil.exe" --server 27000@licsrv
 ```
 
 ## Development
