@@ -1,27 +1,91 @@
-name: Publish Python package to Packagr
+# Publishes avm to Sevan DWT's package index on RepoForge when a GitHub release is published.
+# Releases are made by hand: a PR bumps the version in pyproject.toml, then e.g.
+#   gh release create v1.3.0 --generate-notes            (add --prerelease for aN/bN/rcN versions)
+# The tests run on every supported Python first. Only the publish job sees the publish token.
+name: Publish
 
 on:
   release:
-    types: [created, edited]
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  deploy:
+  tests:
+    uses: ./.github/workflows/test.yml
 
+  build:
+    name: build and check
+    needs: tests
     runs-on: ubuntu-latest
-
+    timeout-minutes: 10
     steps:
-    - uses: actions/checkout@v4
-    - name: Set up Python
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
-    - name: Install dependencies
-      run: |
-          pip install nox poetry
-    - name: Run tests
-      run: nox -s lint tests
-    - name: Publish package
-      run: |
-        poetry config repositories.packagr ${{ secrets.PACKAGR_REPOSITORY_URL }}
-        poetry config http-basic.packagr ${{ secrets.PACKAGR_USERNAME }} ${{ secrets.PACKAGR_PASSWORD }}
-        poetry publish --build --repository packagr
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          enable-cache: false
+      - name: Build
+        run: uv build --out-dir dist
+      - name: Check that the tag, the built version and the pre-release flag agree
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          set -euo pipefail
+          uv run --no-project --with "packaging>=24" python - <<'PY'
+          import os
+          import sys
+          from pathlib import Path
+
+          from packaging.version import Version
+
+          tag, prerelease = os.environ["TAG"], os.environ["PRERELEASE"] == "true"
+          if not tag.startswith("v"):
+              sys.exit(f"::error::tag {tag!r} should be v<version>")
+          version = Version(tag[1:])
+          if version.is_devrelease or version.local:
+              sys.exit(f"::error::{version} is a .dev or local version; those are never published")
+          for f in Path("dist").iterdir():
+              built = f.name.split("-")[1] if f.suffix == ".whl" else f.name.removesuffix(".tar.gz").rsplit("-", 1)[1]
+              if Version(built) != version:
+                  sys.exit(f"::error::{f.name} has version {built}, but the tag says {version}")
+          if prerelease != version.is_prerelease:
+              want = "a pre-release" if version.is_prerelease else "not a pre-release"
+              sys.exit(f"::error::{version} must be published from a GitHub release marked {want}")
+          print(f"OK: {tag} -> {version}")
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: publish to RepoForge
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          enable-cache: false
+      - name: Publish
+        env:
+          UV_PUBLISH_TOKEN: ${{ secrets.REPOFORGE_PUBLISH_TOKEN }}
+          REPOFORGE_HASH_ID: ${{ vars.REPOFORGE_HASH_ID }}
+        run: |
+          set -euo pipefail
+          [ -n "$UV_PUBLISH_TOKEN" ] || { echo "::error::REPOFORGE_PUBLISH_TOKEN isn't shared with this repo"; exit 1; }
+          [ -n "$REPOFORGE_HASH_ID" ] || { echo "::error::the org variable REPOFORGE_HASH_ID isn't shared with this repo"; exit 1; }
+          uv publish --publish-url "https://api.repoforge.io/${REPOFORGE_HASH_ID}/" dist/*

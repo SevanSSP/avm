@@ -1,0 +1,15 @@
+# Reference gitleaks configuration for inquire repos (ADR-0015 §1).
+# Copy to .gitleaks.toml at the repo root; gitleaks reads it from there. See config/README.md.
+# Accepted historical findings go in .gitleaksignore, not here.
+
+title = "inquire"
+
+[extend]
+useDefault = true
+
+# No allowlists. The RepoForge index URL (ADR-0011 §3) is not reported by gitleaks' default rules,
+# in pyproject.toml or uv.lock. inquire-platform's self-test checks this with every change here,
+# and that a credential next to or inside the URL is still reported.
+# If an allowlist is ever needed, anchor it to whole lines. Don't scope a global allowlist by
+# path: in gitleaks 8.30.1 a global [[allowlists]] entry with paths and condition = "AND" matched
+# on the path alone and hid a token in uv.lock.

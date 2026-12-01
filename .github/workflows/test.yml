@@ -1,27 +1,88 @@
-name: Build and test package
+# Lint, secret scan and tests. avm is public, so Actions minutes are free here: every supported Python runs on each PR.
+# The tests run on Linux (they use the XML files in tests/files) and once on Windows, where avm is used.
+name: Tests
 
-on: [push]
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+  # publish.yml runs the tests before every release
+  workflow_call:
+
+permissions:
+  contents: read
+
+# A new push to a PR cancels the run it overtakes; runs on master and releases are never cancelled. In a called
+# workflow github.workflow is the caller's name, so "-tests" keeps this group apart from the caller's.
+concurrency:
+  group: ${{ github.workflow }}-tests-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
-
-    name: Test with ${{matrix.python}} on Ubuntu
+  lint:
+    name: lint and security
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python: ["3.9", "3.10", "3.11", "3.12", "3.13"]
-
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # gitleaks scans the whole history
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          enable-cache: false
+      - name: ruff check
+        run: uvx "ruff@0.17.3" check --output-format=github .
+      - name: ruff format --check
+        if: ${{ !cancelled() }}
+        run: uvx "ruff@0.17.3" format --check .
+      - name: Install gitleaks (checksum-verified)
+        id: install-gitleaks
+        if: ${{ !cancelled() }}
+        env:
+          GITLEAKS_VERSION: "8.30.1"
+        run: |
+          set -euo pipefail
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          tarball="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o "$tarball" "$base/$tarball"
+          curl -sSfL -o checksums.txt "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          grep " ${tarball}\$" checksums.txt | sha256sum -c -
+          tar -xzf "$tarball" gitleaks
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: gitleaks git
+        if: ${{ !cancelled() && steps.install-gitleaks.outcome == 'success' }}
+        run: gitleaks git --redact --verbose --no-banner .
 
-      - name: Set up Python ${{ matrix.python }}
-        uses: actions/setup-python@v5
+  test:
+    name: Test with ${{ matrix.python }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.11", "3.12", "3.13", "3.14"]
+        include:
+          - os: windows-latest
+            python: "3.12"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.3
         with:
           python-version: ${{ matrix.python }}
-
-      - name: Install Dependencies
+          enable-cache: true
+      - name: pytest with coverage
+        run: uv run --locked pytest --cov=avm --cov-report=term-missing --cov-fail-under=95
+      - name: The avm-list command
         run: |
-          pip install nox poetry
-
-      - name: Run tests with Nox
-        run: nox -s lint tests
+          set -euo pipefail
+          uv run --locked avm-list --xml-file=tests/files/app_ver_short.xml
+          uv run --locked avm-list --all-versions --xml-file=tests/files/app_ver_short.xml

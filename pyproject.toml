@@ -1,41 +1,42 @@
-[tool.poetry]
+[project]
 name = "avm"
-version = "1.2.2"
-description = "Interact with DNV GL Software's Application Version Manager"
-authors = ["Per Voie, Sevan SSP", "Einar B. Glomnes, Sevan SSP <ebg@sevanssp.com>"]
-license = "MIT"
+version = "1.3.0"
+description = "Interact with DNV's Application Version Manager"
 readme = "README.md"
-repository = "https://github.com/SevanSSP/avm/"
-packages = [{ include = "avm" },]
-include = [
-    "LICENSE"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Per Voie" }, { name = "Einar B. Glomnes" }]
+requires-python = ">=3.11"
+dependencies = []
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Operating System :: Microsoft :: Windows",
 ]
 
-[tool.poetry.scripts]
+[project.scripts]
 avm-list = "avm.entry_points:list_applications"
 
-[tool.poetry.dependencies]
-python = ">=3.9.1, < 4"
-
-[tool.poetry.group.dev.dependencies]
-pytest = "^8.3.4"
-nox = "^2024.10.9"
-coverage = "^7.6.10"
-pytest-cov = "^6.0.0"
-
-[[tool.poetry.source]]
-name = "packagr"
-url = "https://api.packagr.app/EYvhW6SyL/"
-priority = "primary"
-
-[[tool.poetry.source]]
-name = "PyPI"
-priority = "primary"
-
-[tool.poetry.urls]
-download = "https://api.packagr.app/EYvhW6SyL/"
+[project.urls]
+repository = "https://github.com/SevanSSP/avm/"
 issues = "https://github.com/SevanSSP/avm/issues"
 
+[dependency-groups]
+dev = [
+    "pytest>=9.0.2",
+    "pytest-cov>=7.0.0",
+]
+
 [build-system]
-requires = ["poetry-core>=1.0.0"]
-build-backend = "poetry.core.masonry.api"
+requires = ["uv_build>=0.8.14,<0.10.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+# The package is avm/ at the repo root (not src/avm/); consumers import avm.avm, so the layout stays.
+module-root = ""
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
