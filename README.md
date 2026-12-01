@@ -10,6 +10,7 @@ Python package for reading DNV's Application Version Manager.
 * See which application version is marked as default
 * Get the path to an application's executable or installation folder
 * Find the latest installed version, optionally below a given version
+* Check for free licences on the licence server
 
 It parses the Application Version Manager's `ApplicationVersions.xml`, by default the one under `%APPDATA%\DNV` (or
 `%APPDATA%\DNVGL`). Python 3.11 or newer; no dependencies.
@@ -88,6 +89,43 @@ Toggle logger level so that debug-level info is piped to console.
 avm-list --all-versions --logging-level debug
 ```
 
+### Licences
+Tell a missing licence from other failures: ask the licence server, with FlexNet's `lmutil lmstat`, how many
+licences of a feature are free.
+
+**Asking is slow**: one call took about 16.5 s on a Sevan DWT workstation, for one feature or for all. So run the
+program first, and **ask only after a run fails**, never before every run.
+
+```python
+from avm import licence_available, licences
+
+licence_available("GENIE")  # True, False, or None if it can't be told
+licences("WADAM")  # LicenceCount(issued=2, in_use=0); .free == 2
+```
+
+- Every answer comes from one `lmstat -a` call, reused for 60 s (`max_age=`), so several failures close together ask
+  the server once.
+- Calls wait up to 60 s for the server: `timeout=`, or the environment variable `AVM_LMSTAT_TIMEOUT`.
+- `None` means "can't tell" (no `lmutil`, server not answering, feature unknown), never "no licence".
+- lmutil asks its configured server (`LM_LICENSE_FILE`) unless `server="port@host"` is given.
+
+`lmutil` is found in this order:
+
+1. the `lmutil` argument;
+2. the environment variable `AVM_LMUTIL`, the full path to `lmutil.exe`. Only needed where lmutil isn't in the
+   License Manager's folder, e.g. `setx AVM_LMUTIL "D:\Tools\lmutil.exe"`;
+3. DNV's "License Manager" in Application Version Manager: `Bin\lmutil.exe` in its installation folder, e.g.
+   `C:\Program Files\DNVGL\Flexlm\Bin\lmutil.exe`;
+4. `lmutil` on `PATH`.
+
+Feature names are the server's: `GENIE`, `PREFEM`, `WADAM`, and add-ons such as `WADAM__DRFT`. List them, with counts
+and without user names:
+
+```bash
+avm-licences                 # every feature on the server
+avm-licences GENIE WADAM     # just these
+avm-licences --timeout 120 --server 27000@licsrv
+```
 ## Development
 
 ```bash
